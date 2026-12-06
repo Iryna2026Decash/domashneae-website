@@ -1,53 +1,41 @@
 /* Catalog presentation. Product names, prices and order logic remain in index.html. */
 window.addEventListener('DOMContentLoaded',()=>{
 // Owner-requested catalogue update: remove both oreshki sizes; cucumber jar variants.
-for(let k=items.length-1;k>=0;k--)if([41,42].includes(items[k].id))items.splice(k,1);
 [41,42].forEach(id=>document.getElementById('q'+id)?.closest('.item')?.remove());
-Object.assign(items.find(i=>i.id===15),{name:'Baby Cucumbers / Cucumbers — Small jar',price:42});
-items.push({id:52,name:'Baby Cucumbers / Cucumbers — Large jar',price:52});
 productTranslations.ru[14]='Огурцы — маленькая банка';productTranslations.uk[14]='Огірки — мала банка';
 productTranslations.ru[51]='Огурцы — большая банка';productTranslations.uk[51]='Огірки — велика банка';
 const quantityNode=document.createElement('span');quantityNode.id='q52';quantityNode.hidden=true;document.body.append(quantityNode);
 // Za'atar sourdough: owner-supplied product and price.
-items.push({id:53,name:"Za’atar & Olive Oil Sourdough",price:50});
 productTranslations.uk[52]='Хліб на заквасці із заатаром та оливковою олією';
 productTranslations.ru[52]='Хлеб на закваске с заатаром и оливковым маслом';
 const zaatarQuantity=document.createElement('span');zaatarQuantity.id='q53';zaatarQuantity.hidden=true;document.body.append(zaatarQuantity);
 // Sochniki: owner-supplied portion, price and photo.
-Object.assign(items.find(i=>i.id===40),{name:'Sochniki (6 pieces)',price:70});
 productTranslations.uk[39]='Сочники (6 шт.)';
 productTranslations.ru[39]='Сочники (6 шт.)';
 // Beef and chicken broth set: 1 L each, with delivery included.
-items.push({id:54,name:'Beef Bone Broth + Chicken Broth (1 L each)',price:135,deliveryIncluded:true});
 productTranslations.uk[53]='Яловичий кістковий бульйон + курячий бульйон (по 1 л)';
 productTranslations.ru[53]='Говяжий костный бульон + куриный бульон (по 1 л)';
 const brothSetQuantity=document.createElement('span');brothSetQuantity.id='q54';brothSetQuantity.hidden=true;document.body.append(brothSetQuantity);
 // Sourdough starter: owner-supplied product, price and photo.
-items.push({id:55,name:'Sourdough Bread Starter',price:60});
 productTranslations.uk[54]='Закваска для хліба';
 productTranslations.ru[54]='Закваска для хлеба';
 const starterQuantity=document.createElement('span');starterQuantity.id='q55';starterQuantity.hidden=true;document.body.append(starterQuantity);
 // Keep the shorter chicken broth name in the redesigned catalog.
-items.find(i=>i.id===35).name='Chicken Broth (1 L)';
 productTranslations.uk[34]='Курячий бульйон (1 л)';
 productTranslations.ru[34]='Куриный бульон (1 л)';
 // Orange and cranberry scones: owner-confirmed ingredients, pack size and price.
-items.push({id:56,name:'Orange & Cranberry Scones (6 pieces)',price:60});
 productTranslations.uk[55]='Скони з апельсином і журавлиною (6 шт.)';
 productTranslations.ru[55]='Сконы с апельсином и клюквой (6 шт.)';
 const sconesQuantity=document.createElement('span');sconesQuantity.id='q56';sconesQuantity.hidden=true;document.body.append(sconesQuantity);
 // Owner-approved ajika and kholodets combo.
-items.push({id:57,name:'COMBO — Georgian Ajika + Kholodets',price:110});
 productTranslations.uk[56]='КОМБО — Грузинська аджика + холодець';
 productTranslations.ru[56]='КОМБО — Грузинская аджика + холодец';
 const ajikaComboQuantity=document.createElement('span');ajikaComboQuantity.id='q57';ajikaComboQuantity.hidden=true;document.body.append(ajikaComboQuantity);
 // Living Solo set: owner-confirmed contents and delivery-inclusive price.
-items.push({id:58,name:'Combo Deal — Living Solo. Eating Well. — Bread, Spread & Broth',price:140,deliveryIncluded:true});
 productTranslations.uk[57]='Комбо-набір для себе — хліб, паштет і бульйон';
 productTranslations.ru[57]='Комбо-набор для себя — хлеб, паштет и бульон';
 const soloQuantity=document.createElement('span');soloQuantity.id='q58';soloQuantity.hidden=true;document.body.append(soloQuantity);
 // Chicken Combo Deal: three 1 L chicken broths, delivery included.
-items.push({id:59,name:'Chicken Combo Deal — 3 Chicken Broths (1 L each)',price:180,deliveryIncluded:true});
 productTranslations.uk[58]='Куряче комбо — 3 курячі бульйони по 1 л';
 productTranslations.ru[58]='Куриный комбо-набор — 3 куриных бульона по 1 л';
 const chickenComboQuantity=document.createElement('span');chickenComboQuantity.id='q59';chickenComboQuantity.hidden=true;document.body.append(chickenComboQuantity);
@@ -98,6 +86,7 @@ function renderCart(){const t=getTotals();$('#cart').innerHTML=t.count?Object.en
 progress.hidden=!t.count;form.hidden=!t.count;summary.hidden=!t.count;
 progress.innerHTML=`<span>${t.hasIncludedDelivery?deliveryText(t):t.subtotal>=500?c('qualified'):c('remaining').replace('{n}',500-t.subtotal)}</span><div class="progress-track"><span style="width:${t.hasIncludedDelivery?100:Math.min(t.subtotal/5,100)}%"></span></div>`;
 $('#subtotal-row').innerHTML=`<span>${tr('subtotal')}</span><span>${t.subtotal} AED</span>`;$('#delivery-row').innerHTML=`<span>${tr('delivery')}</span><span>${deliveryText(t)}</span>`;$('#total').textContent=`${t.total} AED`;
+document.dispatchEvent(new Event('domashne:cart-rendered'));
 }
 const baseUpdate=updateBar;updateBar=function(){baseUpdate();$('#header-cart-total').textContent=`${getTotals().count} / ${getTotals().subtotal} AED`;syncControls();if(overlay.classList.contains('visible'))renderCart()};
 openCart=function(){if(dialog.open)dialog.close();closeCategories();lastFocus=document.activeElement;renderCart();overlay.classList.add('visible');document.body.classList.add('drawer-open');app.inert=true;$('.sheet .close').focus();trackInitiateCheckout()};
