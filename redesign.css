@@ -101,9 +101,6 @@
 #welcome-popup form [type=email]{box-sizing:border-box;width:100%;min-height:44px;background:white;padding:11px 12px}
 #welcome-popup form [type=submit]{width:100%;min-height:46px;background:#365236;font-weight:700}
 #welcome-popup :focus-visible{outline:2px solid #365236;outline-offset:3px}
-#welcome-popup .welcome-opt-in{display:flex;align-items:flex-start;gap:9px;color:#4b5149;font:13px/1.35 Arial,sans-serif;cursor:pointer;margin-top:3px}
-#welcome-popup .welcome-opt-in[hidden]{display:none}
-#welcome-popup .welcome-opt-in input{flex:0 0 auto;width:17px;height:17px;min-width:0;margin:0;accent-color:#365236}
 #welcome-popup .welcome-status{margin:12px 0 0}
 @media (max-width:570px){
   #welcome-popup[open]{grid-template-columns:1fr}
@@ -113,3 +110,8 @@
   #welcome-popup .welcome-close{top:7px;right:8px}
 }
 #welcome-popup [hidden]{display:none}
+
+#welcome-popup form [type=password]{box-sizing:border-box;width:100%;min-height:44px;background:white;padding:11px 12px}
+#welcome-popup .welcome-password-hint{color:#4b5149;font:13px/1.35 Arial,sans-serif}
+#welcome-popup .welcome-switch,.welcome-account{border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
+#welcome-popup .welcome-logout{min-height:44px;padding:8px 14px;border:0;border-radius:8px;background:#365236;color:#fff;cursor:pointer}

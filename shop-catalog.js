@@ -77,7 +77,18 @@ const DomashneCatalog = (() => {
     return { count, subtotal, delivery, total: subtotal + delivery, hasIncludedDelivery, hasIncludedBroth };
   }
 
-  return { items, getTotals, includedBrothIds };
+  function getWelcomeQuote(cart) {
+    const { subtotal, delivery } = getTotals(cart);
+    const discount = Math.round(subtotal * 15);
+    return {
+      subtotal: subtotal * 100,
+      delivery: delivery * 100,
+      discount,
+      total: (subtotal + delivery) * 100 - discount,
+    };
+  }
+
+  return { items, getTotals, getWelcomeQuote, includedBrothIds };
 })();
 
 if (typeof module !== 'undefined') module.exports = DomashneCatalog;
