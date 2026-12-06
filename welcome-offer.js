@@ -77,7 +77,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   dialog.setAttribute('aria-labelledby', 'welcome-title');
   dialog.setAttribute('aria-describedby', 'welcome-description');
   dialog.innerHTML = `
-    <img class="welcome-photo" src="assets/products/002.webp" alt="">
+    <img class="welcome-photo" src="assets/products/001.webp" alt="">
     <div class="welcome-content">
       <span class="welcome-brand">DOMASHNE</span>
       <button type="button" class="welcome-close">×</button>
