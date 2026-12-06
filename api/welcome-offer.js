@@ -41,30 +41,82 @@ async function rateLimit(key, limit, seconds) {
   `, 1, prefix + 'limit:' + key, seconds)) <= limit;
 }
 
+function newsletterEnabled() {
+  return Boolean(env.RESEND_NEWSLETTER_API_KEY && env.RESEND_NEWSLETTER_SEGMENT_ID);
+}
+
 const messages = {
-  en: ['Your DOMASHNE welcome code', 'Get 15% off your first online order.', 'Shop with 15% off'],
-  uk: ['Ваш промокод DOMASHNE', 'Отримайте 15% знижки на перше онлайн-замовлення.', 'Замовити зі знижкою 15%'],
-  ru: ['Ваш промокод DOMASHNE', 'Получите скидку 15% на первый онлайн-заказ.', 'Заказать со скидкой 15%'],
+  en: ['Your DOMASHNE welcome code', 'Get 15% off your first online order.', 'Shop with 15% off', 'Confirm your newsletter subscription', 'Confirm your subscription to receive DOMASHNE menu updates and offers.'],
+  uk: ['Ваш промокод DOMASHNE', 'Отримайте 15% знижки на перше онлайн-замовлення.', 'Замовити зі знижкою 15%', 'Підтвердити підписку', 'Підтвердьте підписку, щоб отримувати новинки меню й акції DOMASHNE.'],
+  ru: ['Ваш промокод DOMASHNE', 'Получите скидку 15% на первый онлайн-заказ.', 'Заказать со скидкой 15%', 'Подтвердить подписку', 'Подтвердите подписку, чтобы получать новинки меню и акции DOMASHNE.'],
 };
 
-async function sendCode(email, code, language) {
-  const [subject, offer, button] = messages[language] || messages.en;
+function linkFor(type, value) {
   const link = new URL('/', env.WELCOME_SHOP_URL);
-  link.hash = 'welcome=' + code;
-  const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      from: env.WELCOME_FROM_EMAIL,
-      to: [email],
-      subject,
-      text: [offer, code, link.href].join('\n\n'),
-      html: '<p>' + offer + '</p><p><strong>' + code + '</strong></p><p><a href="' +
-        link.href + '">' + button + '</a></p>',
-    }),
+  link.hash = new URLSearchParams({ [type]: value }).toString();
+  return link.href;
+}
+
+function resend(path, apiKey, body) {
+  return fetch('https://api.resend.com' + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(6000),
   });
+}
+
+async function sendWelcome(email, code, newsletterToken, language) {
+  const [subject, offer, button, confirm, newsletter] = messages[language];
+  const text = [];
+  let html = '<div style="background:#fffaf0;color:#273128;padding:28px;font:16px/1.5 Arial,sans-serif"><p style="font-weight:bold;letter-spacing:3px;color:#365236">DOMASHNE</p>';
+  if (code) {
+    const link = linkFor('welcome', code);
+    text.push(offer, code, link);
+    html += '<h1 style="font-family:Georgia,serif">' + offer + '</h1><p><strong>' + code +
+      '</strong></p><p><a style="display:inline-block;background:#365236;color:#fff;padding:10px 18px;border-radius:6px" href="' +
+      link + '">' + button + '</a></p>';
+  }
+  if (newsletterToken) {
+    const link = linkFor('newsletter', newsletterToken);
+    text.push(newsletter, link);
+    html += '<p>' + newsletter + '</p><p><a style="color:#365236" href="' + link + '">' + confirm + '</a></p>';
+  }
+  const response = await resend('/emails', env.RESEND_API_KEY, {
+    from: env.WELCOME_FROM_EMAIL, to: [email], subject: code ? subject : confirm,
+    text: text.join('\n\n'), html: html + '</div>',
+  });
   if (!response.ok) throw new Error('Email request failed');
+}
+
+async function subscribe(res, body) {
+  const token = typeof body.token === 'string' ? body.token : '';
+  if (!newsletterEnabled() || !/^[a-f0-9]{48}$/.test(token)) {
+    return res.status(400).json({ error: 'subscription' });
+  }
+  const key = prefix + 'newsletter:' + token;
+  const pending = await redis('GET', key);
+  if (!pending) return res.status(400).json({ error: 'subscription' });
+  if (pending === 'confirmed') return res.status(200).json({ ok: true });
+
+  const { email, requestedAt } = JSON.parse(pending);
+  const apiKey = env.RESEND_NEWSLETTER_API_KEY;
+  const segmentId = env.RESEND_NEWSLETTER_SEGMENT_ID;
+  const contactPath = '/contacts/' + encodeURIComponent(email);
+  const existing = await resend(contactPath, apiKey);
+  let result;
+  if (existing.ok) {
+    const contact = await existing.json();
+    if (contact.unsubscribed) return res.status(409).json({ error: 'unsubscribed' });
+    result = await resend(contactPath + '/segments/' + encodeURIComponent(segmentId), apiKey, {});
+  } else if (existing.status === 404) {
+    result = await resend('/contacts', apiKey, { email, segments: [{ id: segmentId }] });
+  }
+  if (!result?.ok) throw new Error('Newsletter signup failed');
+  await redis('SET', prefix + 'newsletter-consent:' + digest(email),
+    JSON.stringify({ requestedAt, confirmedAt: new Date().toISOString(), source: 'welcome-v1' }));
+  await redis('SET', key, 'confirmed', 'EX', 48 * 3600);
+  return res.status(200).json({ ok: true });
 }
 
 async function issue(res, body) {
@@ -75,9 +127,16 @@ async function issue(res, body) {
   const code = digest('email:' + email).slice(0, 16).toUpperCase();
   if (!await rateLimit('email:' + code, 1, 120)) return res.status(429).json({ error: 'limit' });
   const key = prefix + 'code:' + code;
-  if (await redis('GET', key) === 'used') return res.status(200).json({ ok: true });
-  await redis('SET', key, 'active', 'NX', 'EX', 30 * 86400);
-  await sendCode(email, code, Object.hasOwn(messages, body.language) ? body.language : 'en');
+  const activeCode = await redis('GET', key) === 'used' ? null : code;
+  const consent = body.newsletter === true && newsletterEnabled();
+  if (!activeCode && !consent) return res.status(200).json({ ok: true });
+  if (activeCode) await redis('SET', key, 'active', 'NX', 'EX', 30 * 86400);
+  const newsletterToken = consent ? randomBytes(24).toString('hex') : null;
+  if (newsletterToken) {
+    await redis('SET', prefix + 'newsletter:' + newsletterToken,
+      JSON.stringify({ email, requestedAt: new Date().toISOString() }), 'EX', 48 * 3600);
+  }
+  await sendWelcome(email, activeCode, newsletterToken, Object.hasOwn(messages, body.language) ? body.language : 'en');
   return res.status(200).json({ ok: true });
 }
 
@@ -143,7 +202,7 @@ async function manage(req, res, body) {
 
 module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
-  if (req.method === 'GET') return res.status(200).json({ enabled: Boolean(enabled()) });
+  if (req.method === 'GET') return res.status(200).json({ enabled: Boolean(enabled()), newsletter: newsletterEnabled() });
   if (req.method !== 'POST') return res.status(405).end();
   if (!enabled()) return res.status(503).json({ error: 'disabled' });
   try {
@@ -156,6 +215,7 @@ module.exports = async function handler(req, res) {
       return res.status(429).json({ error: 'limit' });
     }
     if (issueAction) return await issue(res, body);
+    if (body.action === 'subscribe') return await subscribe(res, body);
     if (['validate', 'checkout'].includes(body.action)) return await checkout(res, body);
     return res.status(400).json({ error: 'invalid' });
   } catch {

@@ -9,8 +9,10 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (!response.ok) throw new Error(result.error);
     return result;
   };
+  let configuration;
   try {
-    if (!(await request()).enabled) return;
+    configuration = await request();
+    if (!configuration.enabled) return;
   } catch {
     return;
   }
@@ -18,6 +20,11 @@ window.addEventListener('DOMContentLoaded', async () => {
     en: ['Get 15% off your first online order', 'Enter your email and we’ll send you a personal code. Valid once per email. Delivery fees are excluded.', 'Get my 15%', 'If you’re eligible, your code is on its way. Check your inbox.', 'Promo code', 'Apply', 'Welcome discount', 'That code is invalid, expired or already used.', 'Please try again in a moment.', 'Email', 'Close', 'Remove code'],
     ru: ['Скидка 15% на первый онлайн-заказ', 'Оставьте email, и мы пришлём личный код. Один раз на email. Скидка не действует на платную доставку.', 'Получить скидку 15%', 'Если вам доступна скидка, мы отправили код. Проверьте почту.', 'Промокод', 'Применить', 'Скидка на первый заказ', 'Код неверный, просрочен или уже использован.', 'Попробуйте ещё раз через минуту.', 'Электронная почта', 'Закрыть', 'Убрать код'],
     uk: ['Знижка 15% на перше онлайн-замовлення', 'Залиште email, і ми надішлемо особистий код. Один раз на email. Знижка не діє на платну доставку.', 'Отримати знижку 15%', 'Якщо вам доступна знижка, ми надіслали код. Перевірте пошту.', 'Промокод', 'Застосувати', 'Знижка на перше замовлення', 'Код недійсний, прострочений або вже використаний.', 'Спробуйте ще раз за хвилину.', 'Електронна пошта', 'Закрити', 'Прибрати код'],
+  };
+  const newsletter = {
+    en: ['Send me new menu items and offers by email.', 'Confirm your newsletter subscription', 'Confirm subscription', 'You’re subscribed to DOMASHNE news.', 'This confirmation link has expired.', 'This address is unsubscribed. Contact DOMASHNE to rejoin.'],
+    ru: ['Хочу получать новинки меню и акции по email.', 'Подтвердите подписку на рассылку', 'Подтвердить подписку', 'Вы подписаны на новости DOMASHNE.', 'Срок действия ссылки истёк.', 'Этот адрес отписан. Напишите DOMASHNE, чтобы снова получать письма.'],
+    uk: ['Хочу отримувати новинки меню й акції електронною поштою.', 'Підтвердьте підписку на розсилку', 'Підтвердити підписку', 'Ви підписані на новини DOMASHNE.', 'Термін дії посилання минув.', 'Цю адресу відписано. Напишіть DOMASHNE, щоб знову отримувати листи.'],
   };
   const labels = () => offer[currentLanguage];
   const format = cents => (cents / 100).toFixed(2) + ' AED';
@@ -34,9 +41,14 @@ window.addEventListener('DOMContentLoaded', async () => {
   let pending = false;
   const dialog = document.createElement('dialog');
   dialog.className = 'welcome-dialog';
+  dialog.id = 'welcome-popup';
   dialog.setAttribute('aria-labelledby', 'welcome-title');
-  dialog.innerHTML = '<button type="button" class="welcome-close">×</button><h2 id="welcome-title"></h2><p></p><form><input type="email" required autocomplete="email" maxlength="254"><button type="submit"></button></form><p class="welcome-status" role="status"></p>';
+  dialog.setAttribute('aria-describedby', 'welcome-description');
+  dialog.innerHTML = '<img class="welcome-photo" src="assets/products/002.webp" alt=""><div class="welcome-content"><span class="welcome-brand">DOMASHNE</span><button type="button" class="welcome-close">×</button><h2 id="welcome-title"></h2><p id="welcome-description"></p><form><input type="email" required autocomplete="email" maxlength="254"><button type="submit"></button><label class="welcome-opt-in" hidden><input type="checkbox" name="newsletter"><span></span></label></form><p class="welcome-status" role="status"></p></div>';
   document.body.append(dialog);
+  const preference = dialog.querySelector('.welcome-opt-in');
+  preference.hidden = !configuration.newsletter;
+  let subscriptionToken = null;
 
   const tools = document.createElement('div');
   tools.className = 'welcome-cart';
@@ -60,6 +72,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     emailField.placeholder = email;
     emailField.setAttribute('aria-label', email);
     dialog.querySelector('[type=submit]').textContent = signup;
+    preference.querySelector('span').textContent = newsletter[currentLanguage][0];
     tools.querySelector('.welcome-open').textContent = title;
     tools.querySelector('.welcome-remove').textContent = remove;
     field.placeholder = promo;
@@ -87,16 +100,38 @@ window.addEventListener('DOMContentLoaded', async () => {
     write(seenKey, '1');
   }
   dialog.querySelector('.welcome-close').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    if (!subscriptionToken) return;
+    subscriptionToken = null;
+    const email = dialog.querySelector('[type=email]');
+    email.hidden = false;
+    email.required = true;
+    preference.hidden = !configuration.newsletter;
+    popupMessage.textContent = '';
+    dialog.querySelector('[type=submit]').hidden = false;
+    updateCopy();
+  });
   tools.querySelector('.welcome-open').addEventListener('click', show);
   dialog.querySelector('form').addEventListener('submit', async event => {
     event.preventDefault();
     const button = dialog.querySelector('[type=submit]');
     button.disabled = true;
     try {
-      await request({ action: 'issue', email: dialog.querySelector('input').value, language: currentLanguage });
+      if (subscriptionToken) {
+        await request({ action: 'subscribe', token: subscriptionToken });
+        popupMessage.textContent = newsletter[currentLanguage][3];
+        button.hidden = true;
+        return;
+      }
+      await request({
+        action: 'issue',
+        email: dialog.querySelector('[type=email]').value,
+        language: currentLanguage,
+        newsletter: configuration.newsletter && preference.querySelector('input').checked,
+      });
       popupMessage.textContent = labels()[3];
-    } catch {
-      popupMessage.textContent = labels()[8];
+    } catch (error) {
+      popupMessage.textContent = ({ subscription: newsletter[currentLanguage][4], unsubscribed: newsletter[currentLanguage][5] })[error.message] || labels()[8];
     } finally {
       button.disabled = false;
     }
@@ -173,15 +208,28 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.querySelector('#shop-language').addEventListener('change', updateCopy);
   updateCopy();
 
-  const linkCode = new URLSearchParams(location.hash.slice(1)).get('welcome');
-  if (linkCode !== null) {
+  const emailLink = new URLSearchParams(location.hash.slice(1));
+  const linkCode = emailLink.get('welcome');
+  const newsletterToken = emailLink.get('newsletter');
+  if (linkCode !== null || newsletterToken !== null) {
     const url = new URL(location.href);
     url.hash = '';
     history.replaceState(history.state, '', url);
   }
   const saved = linkCode || read(codeKey);
   if (saved) await apply(saved);
-  else if (!read(seenKey)) {
+  if (newsletterToken && configuration.newsletter) {
+    subscriptionToken = newsletterToken;
+    const email = dialog.querySelector('[type=email]');
+    email.required = false;
+    email.hidden = true;
+    preference.hidden = true;
+    show();
+    const [, title, confirm] = newsletter[currentLanguage];
+    dialog.querySelector('h2').textContent = title;
+    dialog.querySelector('.welcome-content > p').textContent = newsletter[currentLanguage][0];
+    dialog.querySelector('[type=submit]').textContent = confirm;
+  } else if (!saved && !read(seenKey)) {
     setTimeout(() => {
       if (!document.querySelector('dialog[open], #overlay.visible, .category-panel.open')) show();
     }, 3500);

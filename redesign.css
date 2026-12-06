@@ -85,3 +85,31 @@
 .welcome-discount{margin:5px 0;font-weight:600;color:#4f3927}
 .welcome-dialog .welcome-status,.welcome-cart .welcome-status{margin:8px 0 0;font-size:.9em}
 .welcome-status:empty{display:none}
+
+/* Welcome offer styled to match the DOMASHNE catalog. */
+.welcome-dialog#welcome-popup{width:min(725px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:0;border:1px solid #e6dac5;border-radius:20px;background:#fffaf0;color:#273128}
+#welcome-popup[open]{display:grid;grid-template-columns: minmax(0,.92fr) minmax(0,1.08fr)}
+#welcome-popup::backdrop{background:rgba(38,41,31,.64)}
+#welcome-popup .welcome-photo{width:100%;height:100%;max-height:510px;object-fit:cover;object-position:49% 55%;display:block}
+#welcome-popup .welcome-content{position:relative;padding:36px 36px 30px}
+#welcome-popup .welcome-brand{display:block;color:#365236;font:700 12px/1.2 Arial,sans-serif;letter-spacing:.21em;margin-bottom:16px}
+#welcome-popup h2{color:#273128;font:400 clamp(31px,5.6vw,43px)/1.02 Georgia,serif;letter-spacing:-.04em;margin:0 12px 14px 0}
+#welcome-popup .welcome-content > p{color:#4b5149;font:15px/1.5 Arial,sans-serif;margin:0 0 16px}
+#welcome-popup .welcome-close{display:grid;place-items:center;top:11px;right:11px;width:42px;height:42px;border-radius:50%;padding:0;cursor:pointer}
+#welcome-popup .welcome-close:hover{background:#f1e7d7}
+#welcome-popup form{display:grid;gap:10px}
+#welcome-popup form [type=email]{box-sizing:border-box;width:100%;min-height:44px;background:white;padding:11px 12px}
+#welcome-popup form [type=submit]{width:100%;min-height:46px;background:#365236;font-weight:700}
+#welcome-popup :focus-visible{outline:2px solid #365236;outline-offset:3px}
+#welcome-popup .welcome-opt-in{display:flex;align-items:flex-start;gap:9px;color:#4b5149;font:13px/1.35 Arial,sans-serif;cursor:pointer;margin-top:3px}
+#welcome-popup .welcome-opt-in[hidden]{display:none}
+#welcome-popup .welcome-opt-in input{flex:0 0 auto;width:17px;height:17px;min-width:0;margin:0;accent-color:#365236}
+#welcome-popup .welcome-status{margin:12px 0 0}
+@media (max-width:570px){
+  #welcome-popup[open]{grid-template-columns:1fr}
+  #welcome-popup .welcome-photo{height:clamp(110px,22dvh,158px);object-position:center 55%}
+  #welcome-popup .welcome-content{padding:21px 22px 23px}
+  #welcome-popup .welcome-brand{margin-bottom:11px}
+  #welcome-popup .welcome-close{top:7px;right:8px}
+}
+#welcome-popup [hidden]{display:none}
