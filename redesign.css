@@ -110,3 +110,6 @@
   #welcome-popup .welcome-close{top:7px;right:8px}
 }
 #welcome-popup [hidden]{display:none}
+
+#welcome-popup form[hidden], #welcome-popup .welcome-continue[hidden]{display:none}
+#welcome-popup .welcome-continue{padding:12px 18px;border:0;border-radius:8px;background:#365236;color:white;font:inherit;cursor:pointer}

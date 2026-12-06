@@ -24,6 +24,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       description: 'Enter your email and we’ll apply your discount in the cart. Delivery fees are excluded.',
       activate: 'Get my 15%', email: 'Email', close: 'Close', discount: 'First-order discount',
       active: 'Your 15% first-order discount is active.',
+      details: 'You’ll see your savings in the cart. Delivery fees are excluded.', continueShopping: 'Continue shopping',
       used: 'The first-order discount has already been used for this email.',
       invalidEmail: 'Enter a valid email address.',
       failure: 'Please try again in a moment.',
@@ -38,6 +39,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       description: 'Оставьте email, и скидка сразу появится в корзине. Платная доставка в скидку не входит.',
       activate: 'Получить скидку 15%', email: 'Электронная почта', close: 'Закрыть', discount: 'Скидка на первый заказ',
       active: 'Скидка 15% на ваш первый заказ активна.',
+      details: 'Сумму скидки вы увидите в корзине. Скидка действует на товары и не распространяется на доставку.', continueShopping: 'Продолжить покупки',
       used: 'Скидка на первый заказ для этого email уже использована.',
       invalidEmail: 'Введите действующий адрес электронной почты.',
       failure: 'Попробуйте ещё раз через минуту.',
@@ -52,6 +54,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       description: 'Залиште email, і знижка одразу з’явиться в кошику. Платна доставка не входить у знижку.',
       activate: 'Отримати знижку 15%', email: 'Електронна пошта', close: 'Закрити', discount: 'Знижка на перше замовлення',
       active: 'Знижка 15% на ваше перше замовлення активна.',
+      details: 'Суму знижки ви побачите в кошику. Знижка діє на товари й не поширюється на доставку.', continueShopping: 'Продовжити покупки',
       used: 'Знижку на перше замовлення для цього email вже використано.',
       invalidEmail: 'Введіть дійсну адресу електронної пошти.',
       failure: 'Спробуйте ще раз за хвилину.',
@@ -84,6 +87,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         <input type="email" name="email" required autocomplete="email" maxlength="254">
         <button type="submit"></button>
       </form>
+      <button type="button" class="welcome-continue" hidden></button>
       <p class="welcome-status" role="status"></p>
     </div>`;
   document.body.append(dialog);
@@ -100,6 +104,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   const title = dialog.querySelector('h2');
   const description = dialog.querySelector('#welcome-description');
   const form = dialog.querySelector('form');
+  const continueButton = dialog.querySelector('.welcome-continue');
   const email = form.elements.email;
   const submit = form.querySelector('[type=submit]');
   const openButton = tools.querySelector('.welcome-open');
@@ -111,8 +116,11 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   function updateCopy() {
     const text = labels();
-    title.textContent = text.offer;
-    description.textContent = text.description;
+    title.textContent = state.eligible ? text.active : text.offer;
+    description.textContent = state.eligible ? text.details : text.description;
+    form.hidden = Boolean(state.eligible);
+    continueButton.hidden = !state.eligible;
+    continueButton.textContent = text.continueShopping;
     dialog.querySelector('.welcome-close').setAttribute('aria-label', text.close);
     email.placeholder = text.email;
     email.setAttribute('aria-label', text.email);
@@ -144,6 +152,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   }
 
   dialog.querySelector('.welcome-close').addEventListener('click', () => dialog.close());
+  continueButton.addEventListener('click', () => dialog.close());
   openButton.addEventListener('click', show);
   phone.addEventListener('input', () => {
     if (declinedPhone !== null && phone.value.trim() !== declinedPhone) {
@@ -163,7 +172,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       updateCopy();
       renderDiscount();
       cartMessage.textContent = labels().active;
-      dialog.close();
+      if (dialog.open) continueButton.focus();
     } catch (error) {
       const text = labels();
       popupMessage.textContent = ({ email: text.invalidEmail, used: text.used })[error.message] || text.failure;
@@ -224,6 +233,9 @@ window.addEventListener('DOMContentLoaded', async () => {
   document.addEventListener('domashne:cart-rendered', renderDiscount);
   document.querySelector('#shop-language').addEventListener('change', updateCopy);
   updateCopy();
+
+  renderDiscount();
+  if (state.eligible) cartMessage.textContent = labels().active;
 
   let seen = false;
   try { seen = Boolean(localStorage.getItem(seenKey)); } catch { /* Optional visit preference. */ }
