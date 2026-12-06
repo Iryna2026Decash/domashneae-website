@@ -92,12 +92,29 @@ async function activateOffer(req, res, body) {
   return res.status(200).json(status);
 }
 
+function whatsappNumber(value) {
+  if (typeof value !== 'string' || value.length > 35) return null;
+  let phone = value.trim().replace(/[\s().-]/g, '');
+  if (phone.startsWith('00')) phone = '+' + phone.slice(2);
+  if (/^05\d{8}$/.test(phone)) phone = '+971' + phone.slice(1);
+  if (/^9715\d{8}$/.test(phone)) phone = '+' + phone;
+  return /^\+[1-9]\d{7,14}$/.test(phone) ? phone : null;
+}
+
+function phoneKey(number) {
+  return prefix + 'first-phone:' + digest('whatsapp:' + number);
+}
+
 async function checkout(req, res, body) {
   const accountId = await session(req);
   if (!accountId) return res.status(401).json({ error: 'login' });
   if (!(await accountState(accountId)).eligible) {
     return res.status(409).json({ error: 'used' });
   }
+  const phone = whatsappNumber(body.phone);
+  if (!phone) return res.status(400).json({ error: 'phone' });
+  const firstPhone = phoneKey(phone);
+  if (await redis('GET', firstPhone)) return res.status(409).json({ error: 'offer' });
   const cart = body.cart;
   if (!cart || Array.isArray(cart) || typeof cart !== 'object' || !Object.keys(cart).length ||
       Object.values(cart).some(quantity => !Number.isInteger(quantity) || quantity > 999)) {
@@ -110,7 +127,7 @@ async function checkout(req, res, body) {
     return res.status(400).json({ error: 'cart' });
   }
   const reference = randomBytes(10).toString('hex').toUpperCase();
-  await redis('SET', prefix + 'order:' + reference, JSON.stringify({ accountId, cart, ...amounts }), 'EX', week);
+  await redis('SET', prefix + 'order:' + reference, JSON.stringify({ accountId, firstPhone, cart, ...amounts }), 'EX', week);
   return res.status(200).json({ reference, ...amounts });
 }
 
@@ -119,31 +136,54 @@ async function manage(req, res, body) {
   if (!timingSafeEqual(Buffer.from(digest(supplied)), Buffer.from(digest('Bearer ' + env.WELCOME_MANAGER_KEY)))) {
     return res.status(401).json({ error: 'auth' });
   }
+  if (body.action === 'record') {
+    const input = typeof body.phone === 'string' ? body.phone.split(/[,;\n]/).filter(value => value.trim()) : [];
+    const numbers = input.map(whatsappNumber);
+    if (!numbers.length || numbers.length > 50 || numbers.some(phone => !phone)) {
+      return res.status(400).json({ error: 'phone' });
+    }
+    const keys = [...new Set(numbers)].map(phoneKey);
+    const added = await redis('EVAL', `
+      local added = 0
+      for _, key in ipairs(KEYS) do
+        if redis.call('SET', key, 'previous-order', 'NX') then added = added + 1 end
+      end
+      return added
+    `, keys.length, ...keys);
+    return res.status(200).json({ added, total: keys.length });
+  }
+
   const reference = typeof body.reference === 'string' ? body.reference.trim().toUpperCase() : '';
   if (!orderPattern.test(reference)) return res.status(400).json({ error: 'order' });
   const raw = await redis('GET', prefix + 'order:' + reference);
   if (!raw) return res.status(404).json({ error: 'order' });
-  const { accountId, cart, ...amounts } = JSON.parse(raw);
+  const { accountId, firstPhone, cart, ...amounts } = JSON.parse(raw);
   if (!accountId) return res.status(404).json({ error: 'order' });
   const firstOrderKey = prefix + 'first-order:' + accountId;
   if (body.action === 'confirm') {
+    const phone = whatsappNumber(body.phone);
+    if (!phone) return res.status(400).json({ error: 'phone' });
+    const verifiedPhone = phoneKey(phone);
+    if (firstPhone && verifiedPhone !== firstPhone) return res.status(409).json({ error: 'phone_mismatch' });
     const accepted = await redis('EVAL', `
-      local existing = redis.call('GET', KEYS[1])
-      if existing then
-        if existing == ARGV[1] then return 1 end
-        return 0
+      for _, key in ipairs(KEYS) do
+        local existing = redis.call('GET', key)
+        if existing and existing ~= ARGV[1] then return 0 end
       end
-      redis.call('SET', KEYS[1], ARGV[1])
+      for _, key in ipairs(KEYS) do
+        redis.call('SET', key, ARGV[1])
+      end
       return 1
-    `, 1, firstOrderKey, reference);
+    `, 2, firstOrderKey, verifiedPhone, reference);
     if (!accepted) return res.status(409).json({ error: 'used' });
   }
   const firstOrder = await redis('GET', firstOrderKey);
+  const numberUsed = firstPhone && await redis('GET', firstPhone);
   const products = Object.entries(cart).map(([id, quantity]) => ({
     name: items.find(item => item.id === Number(id))?.name || id, quantity,
   }));
   return res.status(200).json({
-    ...amounts, products, confirmed: firstOrder === reference, available: firstOrder === null,
+    ...amounts, products, confirmed: firstOrder === reference, available: firstOrder === null && !numberUsed,
   });
 }
 
@@ -163,7 +203,7 @@ module.exports = async function handler(req, res) {
     if (!body || JSON.stringify(body).length > 4096) return res.status(400).json({ error: 'invalid' });
     const ip = req.headers['x-vercel-forwarded-for'] || req.socket?.remoteAddress || 'local';
     const action = body.action;
-    if (['review', 'confirm'].includes(action)) {
+    if (['review', 'confirm', 'record'].includes(action)) {
       if (!await rateLimit('manage:' + digest(ip), 90, 3600)) return res.status(429).json({ error: 'limit' });
       return await manage(req, res, body);
     }

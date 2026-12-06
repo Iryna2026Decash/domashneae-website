@@ -29,6 +29,9 @@ window.addEventListener('DOMContentLoaded', async () => {
       failure: 'Please try again in a moment.',
       changed: 'Your cart changed. Review the total and send your order again.',
       signedOut: 'Enter your email again to activate your discount.',
+      phone: 'WhatsApp number for your first-order discount',
+      invalidPhone: 'Enter your WhatsApp number, including the country code if it is outside the UAE.',
+      ineligiblePhone: 'The welcome discount is unavailable for this order. Check your number or continue at the updated total.',
     },
     ru: {
       offer: 'Скидка 15% на первый онлайн-заказ',
@@ -40,6 +43,9 @@ window.addEventListener('DOMContentLoaded', async () => {
       failure: 'Попробуйте ещё раз через минуту.',
       changed: 'Корзина изменилась. Проверьте сумму и отправьте заказ ещё раз.',
       signedOut: 'Введите email ещё раз, чтобы активировать скидку.',
+      phone: 'Номер WhatsApp для скидки на первый заказ',
+      invalidPhone: 'Введите номер WhatsApp. Для номера за пределами ОАЭ укажите код страны.',
+      ineligiblePhone: 'Скидка для этого заказа недоступна. Проверьте номер или продолжите с новой суммой.',
     },
     uk: {
       offer: 'Знижка 15% на перше онлайн-замовлення',
@@ -51,12 +57,16 @@ window.addEventListener('DOMContentLoaded', async () => {
       failure: 'Спробуйте ще раз за хвилину.',
       changed: 'Кошик змінився. Перевірте суму та надішліть замовлення ще раз.',
       signedOut: 'Введіть email ще раз, щоб активувати знижку.',
+      phone: 'Номер WhatsApp для знижки на перше замовлення',
+      invalidPhone: 'Введіть номер WhatsApp. Для номера за межами ОАЕ вкажіть код країни.',
+      ineligiblePhone: 'Знижка для цього замовлення недоступна. Перевірте номер або продовжте з новою сумою.',
     },
   };
   const labels = () => copy[currentLanguage];
   const format = cents => (cents / 100).toFixed(2) + ' AED';
   const seenKey = 'domashne-email-offer-seen';
   let pending = false;
+  let declinedPhone = null;
 
   const dialog = document.createElement('dialog');
   dialog.className = 'welcome-dialog';
@@ -80,7 +90,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   const tools = document.createElement('div');
   tools.className = 'welcome-cart';
-  tools.innerHTML = '<button type="button" class="welcome-open"></button><p class="welcome-status" role="status"></p>';
+  tools.innerHTML = '<button type="button" class="welcome-open"></button><label class="welcome-phone" hidden><span></span><input type="tel" autocomplete="tel" maxlength="35" placeholder="+971"></label><p class="welcome-status" role="status"></p>';
   document.querySelector('.cart-form').append(tools);
 
   const row = document.createElement('div');
@@ -93,6 +103,8 @@ window.addEventListener('DOMContentLoaded', async () => {
   const email = form.elements.email;
   const submit = form.querySelector('[type=submit]');
   const openButton = tools.querySelector('.welcome-open');
+  const phoneLabel = tools.querySelector('.welcome-phone');
+  const phone = phoneLabel.querySelector('input');
   const cartMessage = tools.querySelector('.welcome-status');
   const popupMessage = dialog.querySelector('.welcome-status');
   const send = document.querySelector('.sheet .send');
@@ -107,11 +119,13 @@ window.addEventListener('DOMContentLoaded', async () => {
     submit.textContent = text.activate;
     openButton.textContent = text.activate;
     openButton.hidden = state.eligible || state.signedIn;
+    phoneLabel.hidden = !state.eligible;
+    phoneLabel.querySelector('span').textContent = text.phone;
   }
 
   function renderDiscount() {
     const totals = getTotals();
-    row.hidden = !state.eligible || !totals.count;
+    row.hidden = !state.eligible || declinedPhone !== null || !totals.count;
     if (row.hidden) {
       document.querySelector('#total').textContent = totals.total + ' AED';
       return;
@@ -131,6 +145,13 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   dialog.querySelector('.welcome-close').addEventListener('click', () => dialog.close());
   openButton.addEventListener('click', show);
+  phone.addEventListener('input', () => {
+    if (declinedPhone !== null && phone.value.trim() !== declinedPhone) {
+      declinedPhone = null;
+      cartMessage.textContent = '';
+      renderDiscount();
+    }
+  });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     submit.disabled = true;
@@ -138,6 +159,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     try {
       state = await request({ action: 'activate', email: email.value });
       form.reset();
+      declinedPhone = null;
       updateCopy();
       renderDiscount();
       cartMessage.textContent = labels().active;
@@ -153,15 +175,21 @@ window.addEventListener('DOMContentLoaded', async () => {
   const baseSend = sendOrder;
   sendOrder = async function () {
     if (pending) return;
-    if (!state.eligible || !getTotals().count || !document.querySelector('#delivery').value) return baseSend();
+    if (!state.eligible || declinedPhone !== null || !getTotals().count || !document.querySelector('#delivery').value) return baseSend();
+    const number = phone.value.trim();
+    if (!number) {
+      cartMessage.textContent = labels().invalidPhone;
+      phone.focus();
+      return;
+    }
     pending = true;
     send.disabled = true;
     const order = { ...cart };
     const original = buildOrderMessage();
     const totals = getTotals();
     try {
-      const quote = await request({ action: 'checkout', cart: order });
-      if (JSON.stringify(order) !== JSON.stringify(cart) || original !== buildOrderMessage()) {
+      const quote = await request({ action: 'checkout', cart: order, phone: number });
+      if (JSON.stringify(order) !== JSON.stringify(cart) || original !== buildOrderMessage() || number !== phone.value.trim()) {
         cartMessage.textContent = labels().changed;
         return;
       }
@@ -179,7 +207,14 @@ window.addEventListener('DOMContentLoaded', async () => {
         updateCopy();
       }
       const text = labels();
-      cartMessage.textContent = ({ login: text.signedOut, used: text.used })[error.message] || text.failure;
+      if (error.message === 'offer' && number === phone.value.trim()) {
+        declinedPhone = number;
+        renderDiscount();
+      }
+      if (error.message === 'phone') phone.focus();
+      cartMessage.textContent = ({
+        login: text.signedOut, used: text.used, phone: text.invalidPhone, offer: text.ineligiblePhone,
+      })[error.message] || text.failure;
     } finally {
       pending = false;
       send.disabled = false;
