@@ -9,8 +9,8 @@
     body{font:1rem/1.5 system-ui,sans-serif;background:#fffaf0;color:#33291f;margin:24px}
     main{max-width:520px;margin:6vh auto}
     label{display:block;margin:12px 0}
-    input,button{box-sizing:border-box;font:inherit;padding:9px}
-    input{display:block;width:100%;margin-top:4px}
+    input,textarea,button{box-sizing:border-box;font:inherit;padding:9px}
+    input,textarea{display:block;width:100%;margin-top:4px}
     button{cursor:pointer}
   </style>
 </head>
@@ -27,15 +27,41 @@
       <ul id="products"></ul>
       <p id="amounts"></p>
     </section>
-    <button id="confirm" type="button" hidden>Confirm and use discount</button>
+    <label id="sender-label" hidden>Actual sender number in WhatsApp
+      <input id="sender" type="tel" autocomplete="off" maxlength="35" placeholder="+971">
+    </label>
+    <button id="confirm" type="button" hidden>Confirm first order</button>
+    <h2>Record completed orders</h2>
+    <p>Save WhatsApp numbers from past or regular orders so these customers are recognised as returning customers.</p>
+    <form id="record">
+      <label>WhatsApp numbers, one per line (up to 50)<textarea name="numbers" rows="4" required maxlength="1850"></textarea></label>
+      <button type="submit">Save completed orders</button>
+      <p id="record-status" role="status"></p>
+    </form>
   </main>
   <script>
     const form = document.querySelector('form');
     const confirmButton = document.querySelector('#confirm');
+    const sender = document.querySelector('#sender');
+    const senderLabel = document.querySelector('#sender-label');
+    const record = document.querySelector('#record');
+    const recordStatus = document.querySelector('#record-status');
     const statusText = document.querySelector('#status');
     const amounts = document.querySelector('#amounts');
     const products = document.querySelector('#products');
     const money = cents => (cents / 100).toFixed(2) + ' AED';
+    function request(data) {
+      return fetch('/api/welcome-offer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + form.elements.key.value },
+        body: JSON.stringify(data),
+      });
+    }
+    function clearReview() {
+      confirmButton.hidden = true;
+      senderLabel.hidden = true;
+      sender.value = '';
+    }
     async function manage(action) {
       confirmButton.hidden = true;
       form.querySelector('button').disabled = true;
@@ -43,20 +69,21 @@
       amounts.textContent = '';
       products.replaceChildren();
       try {
-        const response = await fetch('/api/welcome-offer', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + form.elements.key.value },
-          body: JSON.stringify({ action, reference: form.elements.reference.value }),
-        });
+        const reference = form.elements.reference.value.trim();
+        const response = await request({ action, reference, phone: sender.value });
+        const order = await response.json();
+        if (reference !== form.elements.reference.value.trim()) return;
         if (!response.ok) {
           statusText.textContent = ({
-            401: 'Invalid manager key.',
-            404: 'Order reference was not found or has expired.',
-            409: 'The discount is no longer available.',
-          })[response.status] || 'Unable to load order. Check the reference and try again.';
+            auth: 'Invalid manager key.',
+            phone: 'Enter the actual sender’s WhatsApp number.',
+            phone_mismatch: 'The sender’s number does not match the number entered in the cart.',
+            order: 'Order reference was not found or has expired.',
+            used: 'The discount is no longer available.',
+          })[order.error] || 'Unable to load order. Check the reference and try again.';
+          confirmButton.hidden = !['phone', 'phone_mismatch'].includes(order.error);
           return;
         }
-        const order = await response.json();
         for (const product of order.products) {
           const line = document.createElement('li');
           line.textContent = product.quantity + ' × ' + product.name;
@@ -65,18 +92,44 @@
         amounts.textContent = 'Discount: ' + money(order.discount) + ' · Delivery: ' + money(order.delivery) +
           ' · Total before payment-link VAT: ' + money(order.total);
         statusText.textContent = order.confirmed ? 'Discount confirmed.' : order.available
-          ? 'Compare these items and prices with the WhatsApp order before confirming.'
+          ? 'Check the WhatsApp order and confirm using the sender’s number.'
           : 'This discount has already been used or expired.';
         confirmButton.hidden = !order.available || order.confirmed;
+        senderLabel.hidden = confirmButton.hidden;
       } catch {
         statusText.textContent = 'Unable to load order. Try again.';
       } finally {
         form.querySelector('button').disabled = false;
       }
     }
-    form.addEventListener('input', () => { confirmButton.hidden = true; });
+    form.addEventListener('input', clearReview);
     form.addEventListener('submit', event => { event.preventDefault(); manage('review'); });
     confirmButton.addEventListener('click', () => manage('confirm'));
+    record.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!form.elements.key.value) {
+        recordStatus.textContent = 'Enter the manager key above first.';
+        form.elements.key.focus();
+        return;
+      }
+      const button = record.querySelector('button');
+      button.disabled = true;
+      try {
+        const response = await request({ action: 'record', phone: record.elements.numbers.value });
+        const result = await response.json();
+        if (!response.ok) {
+          recordStatus.textContent = result.error === 'phone' ? 'Check all the numbers. Include the country code for international numbers.' :
+            result.error === 'auth' ? 'Invalid manager key.' : 'Unable to save numbers. Try again.';
+          return;
+        }
+        recordStatus.textContent = result.added + ' added. ' + (result.total - result.added) + ' already recorded.';
+        record.reset();
+      } catch {
+        recordStatus.textContent = 'Unable to save numbers. Try again.';
+      } finally {
+        button.disabled = false;
+      }
+    });
   </script>
 </body>
 </html>
