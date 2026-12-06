@@ -1,9 +1,7 @@
-const { createHmac, randomBytes, scrypt, timingSafeEqual } = require('node:crypto');
-const { promisify } = require('node:util');
+const { createHmac, randomBytes, timingSafeEqual } = require('node:crypto');
 const { getWelcomeQuote, items } = require('../shop-catalog');
 
 const env = process.env;
-const deriveKey = promisify(scrypt);
 const prefix = 'domashne:welcome:';
 const week = 7 * 86400;
 const sessionLifetime = 30 * 86400;
@@ -74,44 +72,24 @@ async function accountState(accountId) {
   };
 }
 
-async function passwordHash(password, salt) {
-  return deriveKey(password, salt, 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 192 * 1024 * 1024 });
-}
-
-async function authenticate(req, res, body) {
+async function activateOffer(req, res, body) {
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-  const password = typeof body.password === 'string' ? body.password : '';
-  const registering = body.action === 'register';
-  if (email.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) ||
-      password.length > 128 || password.length < (registering ? 12 : 1)) {
-    return res.status(400).json({ error: 'credentials' });
+  if (email.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) {
+    return res.status(400).json({ error: 'email' });
   }
-  const accountId = digest('email:' + email);
-  if (!await rateLimit('account:' + accountId, 8, 900)) {
+  const offerId = digest('email:' + email);
+  if (!await rateLimit('email:' + offerId, 8, 900)) {
     return res.status(429).json({ error: 'limit' });
   }
-  const key = prefix + 'account:' + accountId;
-  if (registering) {
-    const salt = randomBytes(16).toString('hex');
-    const hash = (await passwordHash(password, salt)).toString('hex');
-    if (!await redis('SET', key, JSON.stringify({ salt, hash }), 'NX')) {
-      return res.status(409).json({ error: 'account' });
-    }
-  } else {
-    const raw = await redis('GET', key);
-    const record = raw ? JSON.parse(raw) : null;
-    const hash = await passwordHash(password, record?.salt || accountId.slice(0, 32));
-    const expected = Buffer.from(record?.hash || '0'.repeat(64), 'hex');
-    if (!timingSafeEqual(hash, expected) || !record) {
-      return res.status(401).json({ error: 'login' });
-    }
-  }
+  const status = await accountState(offerId);
+  if (!status.eligible) return res.status(409).json({ error: 'used' });
+
   const token = randomBytes(32).toString('hex');
-  await redis('SET', prefix + 'session:' + digest(token), accountId, 'EX', sessionLifetime);
+  await redis('SET', prefix + 'session:' + digest(token), offerId, 'EX', sessionLifetime);
   const old = readSession(req);
   if (old) await redis('DEL', old);
   setSessionCookie(res, token, sessionLifetime);
-  return res.status(200).json(await accountState(accountId));
+  return res.status(200).json(status);
 }
 
 async function checkout(req, res, body) {
@@ -189,9 +167,9 @@ module.exports = async function handler(req, res) {
       if (!await rateLimit('manage:' + digest(ip), 90, 3600)) return res.status(429).json({ error: 'limit' });
       return await manage(req, res, body);
     }
-    if (['register', 'login'].includes(action)) {
-      if (!await rateLimit('auth:' + digest(ip), 24, 900)) return res.status(429).json({ error: 'limit' });
-      return await authenticate(req, res, body);
+    if (action === 'activate') {
+      if (!await rateLimit('activate:' + digest(ip), 24, 900)) return res.status(429).json({ error: 'limit' });
+      return await activateOffer(req, res, body);
     }
     if (action === 'logout') {
       const key = readSession(req);

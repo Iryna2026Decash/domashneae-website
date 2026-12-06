@@ -110,8 +110,3 @@
   #welcome-popup .welcome-close{top:7px;right:8px}
 }
 #welcome-popup [hidden]{display:none}
-
-#welcome-popup form [type=password]{box-sizing:border-box;width:100%;min-height:44px;background:white;padding:11px 12px}
-#welcome-popup .welcome-password-hint{color:#4b5149;font:13px/1.35 Arial,sans-serif}
-#welcome-popup .welcome-switch,.welcome-account{border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
-#welcome-popup .welcome-logout{min-height:44px;padding:8px 14px;border:0;border-radius:8px;background:#365236;color:#fff;cursor:pointer}
