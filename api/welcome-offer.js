@@ -14,17 +14,25 @@ function digest(value) {
   return createHmac('sha256', env.WELCOME_OFFER_SECRET).update(value).digest('hex');
 }
 
+function redisCredentials() {
+  const upstash = { url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN };
+  if (upstash.url && upstash.token) return upstash;
+  return { url: env.KV_REST_API_URL, token: env.KV_REST_API_TOKEN };
+}
+
 function enabled() {
+  const { url, token } = redisCredentials();
   return env.WELCOME_OFFER_ENABLED === 'true' &&
     ['WELCOME_OFFER_SECRET', 'WELCOME_MANAGER_KEY'].every(key => env[key]?.length >= 32) &&
-    ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN', 'WELCOME_SHOP_URL'].every(key => env[key]);
+    Boolean(url && token && env.WELCOME_SHOP_URL);
 }
 
 async function redis(...command) {
-  const response = await fetch(env.UPSTASH_REDIS_REST_URL, {
+  const { url, token } = redisCredentials();
+  const response = await fetch(url, {
     method: 'POST',
     headers: {
-      Authorization: 'Bearer ' + env.UPSTASH_REDIS_REST_TOKEN,
+      Authorization: 'Bearer ' + token,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(command),
