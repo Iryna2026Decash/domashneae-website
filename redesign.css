@@ -71,3 +71,17 @@
 .picks-actions{position:sticky;bottom:0;background:#fff;padding:14px 0 18px;border-top:1px solid var(--line)}
 .picks-actions .primary-button{width:100%;font-size:14px;min-height:46px}
 .picks-actions .primary-button:disabled{opacity:.45}
+
+.welcome-dialog{box-sizing:border-box;width:min(440px,calc(100% - 32px));padding:32px;border:1px solid #d5c9b8;border-radius:20px;color:#33291f;background:#fffaf0}
+.welcome-dialog::backdrop{background:#241c15a0}
+.welcome-dialog h2{margin:0 12px 12px 0}
+.welcome-dialog p{margin:0 0 16px}
+.welcome-dialog .welcome-close{position:absolute;top:10px;right:14px;padding:4px 8px;background:transparent;color:inherit;border:0;font-size:23px}
+.welcome-dialog form,.welcome-cart form{display:flex;flex-wrap:wrap;gap:8px}
+.welcome-dialog input,.welcome-cart input{flex:1;min-width:145px;border:1px solid #d5c9b8;border-radius:8px;padding:10px;font:inherit}
+.welcome-dialog button[type=submit],.welcome-cart button[type=submit]{padding:10px 12px;border:0;border-radius:8px;background:#4f3927;color:#fff;font:inherit;cursor:pointer}
+.welcome-cart .welcome-open,.welcome-cart .welcome-remove{padding:4px 0;background:none;color:inherit;border:0;text-decoration:underline;font:inherit;cursor:pointer}
+.welcome-cart .welcome-open{margin-bottom:8px}
+.welcome-discount{margin:5px 0;font-weight:600;color:#4f3927}
+.welcome-dialog .welcome-status,.welcome-cart .welcome-status{margin:8px 0 0;font-size:.9em}
+.welcome-status:empty{display:none}
