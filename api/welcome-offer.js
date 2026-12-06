@@ -1,21 +1,23 @@
-const { createHmac, randomBytes, timingSafeEqual } = require('node:crypto');
-const { getTotals } = require('../shop-catalog');
+const { createHmac, randomBytes, scrypt, timingSafeEqual } = require('node:crypto');
+const { promisify } = require('node:util');
+const { getWelcomeQuote, items } = require('../shop-catalog');
 
 const env = process.env;
-const codePattern = /^[A-F0-9]{16}$/;
-const orderPattern = /^[A-F0-9]{20}$/;
+const deriveKey = promisify(scrypt);
 const prefix = 'domashne:welcome:';
 const week = 7 * 86400;
+const sessionLifetime = 30 * 86400;
+const sessionCookie = '__Host-domashne_account';
+const orderPattern = /^[A-F0-9]{20}$/;
 
-function digest(value, secret = env.WELCOME_OFFER_SECRET) {
-  return createHmac('sha256', secret).update(value).digest('hex');
+function digest(value) {
+  return createHmac('sha256', env.WELCOME_OFFER_SECRET).update(value).digest('hex');
 }
 
 function enabled() {
   return env.WELCOME_OFFER_ENABLED === 'true' &&
     ['WELCOME_OFFER_SECRET', 'WELCOME_MANAGER_KEY'].every(key => env[key]?.length >= 32) &&
-    ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN', 'RESEND_API_KEY', 'WELCOME_FROM_EMAIL', 'WELCOME_SHOP_URL']
-      .every(key => env[key]);
+    ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN', 'WELCOME_SHOP_URL'].every(key => env[key]);
 }
 
 async function redis(...command) {
@@ -41,128 +43,88 @@ async function rateLimit(key, limit, seconds) {
   `, 1, prefix + 'limit:' + key, seconds)) <= limit;
 }
 
-function newsletterEnabled() {
-  return Boolean(env.RESEND_NEWSLETTER_API_KEY && env.RESEND_NEWSLETTER_SEGMENT_ID);
+function readSession(req) {
+  const value = req.headers.cookie?.split(';').map(part => part.trim())
+    .find(part => part.startsWith(sessionCookie + '='))?.slice(sessionCookie.length + 1);
+  return /^[a-f0-9]{64}$/.test(value || '') ? prefix + 'session:' + digest(value) : null;
 }
 
-const messages = {
-  en: ['Your DOMASHNE welcome code', 'Get 15% off your first online order.', 'Shop with 15% off', 'Confirm your newsletter subscription', 'Confirm your subscription to receive DOMASHNE menu updates and offers.'],
-  uk: ['Ваш промокод DOMASHNE', 'Отримайте 15% знижки на перше онлайн-замовлення.', 'Замовити зі знижкою 15%', 'Підтвердити підписку', 'Підтвердьте підписку, щоб отримувати новинки меню й акції DOMASHNE.'],
-  ru: ['Ваш промокод DOMASHNE', 'Получите скидку 15% на первый онлайн-заказ.', 'Заказать со скидкой 15%', 'Подтвердить подписку', 'Подтвердите подписку, чтобы получать новинки меню и акции DOMASHNE.'],
-};
-
-function linkFor(type, value) {
-  const link = new URL('/', env.WELCOME_SHOP_URL);
-  link.hash = new URLSearchParams({ [type]: value }).toString();
-  return link.href;
+function setSessionCookie(res, value, maxAge) {
+  res.setHeader('Set-Cookie', sessionCookie + '=' + value +
+    '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=' + maxAge);
 }
 
-function resend(path, apiKey, body) {
-  return fetch('https://api.resend.com' + path, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(6000),
-  });
+async function session(req) {
+  const key = readSession(req);
+  return key ? redis('GET', key) : null;
 }
 
-async function sendWelcome(email, code, newsletterToken, language) {
-  const [subject, offer, button, confirm, newsletter] = messages[language];
-  const text = [];
-  let html = '<div style="background:#fffaf0;color:#273128;padding:28px;font:16px/1.5 Arial,sans-serif"><p style="font-weight:bold;letter-spacing:3px;color:#365236">DOMASHNE</p>';
-  if (code) {
-    const link = linkFor('welcome', code);
-    text.push(offer, code, link);
-    html += '<h1 style="font-family:Georgia,serif">' + offer + '</h1><p><strong>' + code +
-      '</strong></p><p><a style="display:inline-block;background:#365236;color:#fff;padding:10px 18px;border-radius:6px" href="' +
-      link + '">' + button + '</a></p>';
-  }
-  if (newsletterToken) {
-    const link = linkFor('newsletter', newsletterToken);
-    text.push(newsletter, link);
-    html += '<p>' + newsletter + '</p><p><a style="color:#365236" href="' + link + '">' + confirm + '</a></p>';
-  }
-  const response = await resend('/emails', env.RESEND_API_KEY, {
-    from: env.WELCOME_FROM_EMAIL, to: [email], subject: code ? subject : confirm,
-    text: text.join('\n\n'), html: html + '</div>',
-  });
-  if (!response.ok) throw new Error('Email request failed');
+async function accountState(accountId) {
+  return {
+    signedIn: Boolean(accountId),
+    eligible: Boolean(accountId && await redis('GET', prefix + 'first-order:' + accountId) === null),
+  };
 }
 
-async function subscribe(res, body) {
-  const token = typeof body.token === 'string' ? body.token : '';
-  if (!newsletterEnabled() || !/^[a-f0-9]{48}$/.test(token)) {
-    return res.status(400).json({ error: 'subscription' });
-  }
-  const key = prefix + 'newsletter:' + token;
-  const pending = await redis('GET', key);
-  if (!pending) return res.status(400).json({ error: 'subscription' });
-  if (pending === 'confirmed') return res.status(200).json({ ok: true });
-
-  const { email, requestedAt } = JSON.parse(pending);
-  const apiKey = env.RESEND_NEWSLETTER_API_KEY;
-  const segmentId = env.RESEND_NEWSLETTER_SEGMENT_ID;
-  const contactPath = '/contacts/' + encodeURIComponent(email);
-  const existing = await resend(contactPath, apiKey);
-  let result;
-  if (existing.ok) {
-    const contact = await existing.json();
-    if (contact.unsubscribed) return res.status(409).json({ error: 'unsubscribed' });
-    result = await resend(contactPath + '/segments/' + encodeURIComponent(segmentId), apiKey, {});
-  } else if (existing.status === 404) {
-    result = await resend('/contacts', apiKey, { email, segments: [{ id: segmentId }] });
-  }
-  if (!result?.ok) throw new Error('Newsletter signup failed');
-  await redis('SET', prefix + 'newsletter-consent:' + digest(email),
-    JSON.stringify({ requestedAt, confirmedAt: new Date().toISOString(), source: 'welcome-v1' }));
-  await redis('SET', key, 'confirmed', 'EX', 48 * 3600);
-  return res.status(200).json({ ok: true });
+async function passwordHash(password, salt) {
+  return deriveKey(password, salt, 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 192 * 1024 * 1024 });
 }
 
-async function issue(res, body) {
+async function authenticate(req, res, body) {
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-  if (email.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) {
-    return res.status(400).json({ error: 'email' });
+  const password = typeof body.password === 'string' ? body.password : '';
+  const registering = body.action === 'register';
+  if (email.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) ||
+      password.length > 128 || password.length < (registering ? 12 : 1)) {
+    return res.status(400).json({ error: 'credentials' });
   }
-  const code = digest('email:' + email).slice(0, 16).toUpperCase();
-  if (!await rateLimit('email:' + code, 1, 120)) return res.status(429).json({ error: 'limit' });
-  const key = prefix + 'code:' + code;
-  const activeCode = await redis('GET', key) === 'used' ? null : code;
-  const consent = body.newsletter === true && newsletterEnabled();
-  if (!activeCode && !consent) return res.status(200).json({ ok: true });
-  if (activeCode) await redis('SET', key, 'active', 'NX', 'EX', 30 * 86400);
-  const newsletterToken = consent ? randomBytes(24).toString('hex') : null;
-  if (newsletterToken) {
-    await redis('SET', prefix + 'newsletter:' + newsletterToken,
-      JSON.stringify({ email, requestedAt: new Date().toISOString() }), 'EX', 48 * 3600);
+  const accountId = digest('email:' + email);
+  if (!await rateLimit('account:' + accountId, 8, 900)) {
+    return res.status(429).json({ error: 'limit' });
   }
-  await sendWelcome(email, activeCode, newsletterToken, Object.hasOwn(messages, body.language) ? body.language : 'en');
-  return res.status(200).json({ ok: true });
+  const key = prefix + 'account:' + accountId;
+  if (registering) {
+    const salt = randomBytes(16).toString('hex');
+    const hash = (await passwordHash(password, salt)).toString('hex');
+    if (!await redis('SET', key, JSON.stringify({ salt, hash }), 'NX')) {
+      return res.status(409).json({ error: 'account' });
+    }
+  } else {
+    const raw = await redis('GET', key);
+    const record = raw ? JSON.parse(raw) : null;
+    const hash = await passwordHash(password, record?.salt || accountId.slice(0, 32));
+    const expected = Buffer.from(record?.hash || '0'.repeat(64), 'hex');
+    if (!timingSafeEqual(hash, expected) || !record) {
+      return res.status(401).json({ error: 'login' });
+    }
+  }
+  const token = randomBytes(32).toString('hex');
+  await redis('SET', prefix + 'session:' + digest(token), accountId, 'EX', sessionLifetime);
+  const old = readSession(req);
+  if (old) await redis('DEL', old);
+  setSessionCookie(res, token, sessionLifetime);
+  return res.status(200).json(await accountState(accountId));
 }
 
-function price(cart) {
-  if (!cart || Array.isArray(cart) || typeof cart !== 'object' ||
-      Object.values(cart).some(quantity => !Number.isInteger(quantity) || quantity > 999)) return null;
+async function checkout(req, res, body) {
+  const accountId = await session(req);
+  if (!accountId) return res.status(401).json({ error: 'login' });
+  if (!(await accountState(accountId)).eligible) {
+    return res.status(409).json({ error: 'used' });
+  }
+  const cart = body.cart;
+  if (!cart || Array.isArray(cart) || typeof cart !== 'object' || !Object.keys(cart).length ||
+      Object.values(cart).some(quantity => !Number.isInteger(quantity) || quantity > 999)) {
+    return res.status(400).json({ error: 'cart' });
+  }
+  let amounts;
   try {
-    const { count, subtotal, delivery } = getTotals(cart);
-    if (!count) return null;
-    const discount = Math.round(subtotal * 15);
-    return { subtotal: subtotal * 100, delivery: delivery * 100, discount, total: subtotal * 100 + delivery * 100 - discount };
+    amounts = getWelcomeQuote(cart);
   } catch {
-    return null;
+    return res.status(400).json({ error: 'cart' });
   }
-}
-
-async function checkout(res, body) {
-  const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
-  if (!codePattern.test(code) || await redis('GET', prefix + 'code:' + code) !== 'active') {
-    return res.status(400).json({ error: 'code' });
-  }
-  if (body.action === 'validate') return res.status(200).json({ ok: true });
-  const amounts = price(body.cart);
-  if (!amounts) return res.status(400).json({ error: 'cart' });
   const reference = randomBytes(10).toString('hex').toUpperCase();
-  await redis('SET', prefix + 'order:' + reference, JSON.stringify({ code, cart: body.cart, ...amounts }), 'EX', week);
+  await redis('SET', prefix + 'order:' + reference, JSON.stringify({ accountId, cart, ...amounts }), 'EX', week);
   return res.status(200).json({ reference, ...amounts });
 }
 
@@ -173,50 +135,66 @@ async function manage(req, res, body) {
   }
   const reference = typeof body.reference === 'string' ? body.reference.trim().toUpperCase() : '';
   if (!orderPattern.test(reference)) return res.status(400).json({ error: 'order' });
-  const orderKey = prefix + 'order:' + reference;
-  const raw = await redis('GET', orderKey);
+  const raw = await redis('GET', prefix + 'order:' + reference);
   if (!raw) return res.status(404).json({ error: 'order' });
-  const { code, cart, ...amounts } = JSON.parse(raw);
-  const codeKey = prefix + 'code:' + code;
-  const confirmedKey = prefix + 'confirmed:' + reference;
+  const { accountId, cart, ...amounts } = JSON.parse(raw);
+  if (!accountId) return res.status(404).json({ error: 'order' });
+  const firstOrderKey = prefix + 'first-order:' + accountId;
   if (body.action === 'confirm') {
     const accepted = await redis('EVAL', `
-      if redis.call('EXISTS', KEYS[2]) == 1 then return 1 end
-      if redis.call('GET', KEYS[1]) ~= 'active' then return 0 end
-      redis.call('SET', KEYS[1], 'used')
-      redis.call('SET', KEYS[2], '1', 'EX', ARGV[1])
+      local existing = redis.call('GET', KEYS[1])
+      if existing then
+        if existing == ARGV[1] then return 1 end
+        return 0
+      end
+      redis.call('SET', KEYS[1], ARGV[1])
       return 1
-    `, 2, codeKey, confirmedKey, week);
+    `, 1, firstOrderKey, reference);
     if (!accepted) return res.status(409).json({ error: 'used' });
   }
-  const { items } = require('../shop-catalog');
+  const firstOrder = await redis('GET', firstOrderKey);
   const products = Object.entries(cart).map(([id, quantity]) => ({
     name: items.find(item => item.id === Number(id))?.name || id, quantity,
   }));
   return res.status(200).json({
-    ...amounts, products,
-    confirmed: Boolean(await redis('GET', confirmedKey)),
-    available: await redis('GET', codeKey) === 'active',
+    ...amounts, products, confirmed: firstOrder === reference, available: firstOrder === null,
   });
 }
 
 module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
-  if (req.method === 'GET') return res.status(200).json({ enabled: Boolean(enabled()), newsletter: newsletterEnabled() });
-  if (req.method !== 'POST') return res.status(405).end();
-  if (!enabled()) return res.status(503).json({ error: 'disabled' });
+  const ready = Boolean(enabled());
   try {
+    if (req.method === 'GET') {
+      return res.status(200).json({ enabled: ready, ...await accountState(ready ? await session(req) : null) });
+    }
+    if (req.method !== 'POST') return res.status(405).end();
+    if (!ready) return res.status(503).json({ error: 'disabled' });
+    if (req.headers.origin !== new URL(env.WELCOME_SHOP_URL).origin) {
+      return res.status(403).json({ error: 'origin' });
+    }
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
     if (!body || JSON.stringify(body).length > 4096) return res.status(400).json({ error: 'invalid' });
-    if (['review', 'confirm'].includes(body.action)) return await manage(req, res, body);
     const ip = req.headers['x-vercel-forwarded-for'] || req.socket?.remoteAddress || 'local';
-    const issueAction = body.action === 'issue';
-    if (!await rateLimit((issueAction ? 'issue:' : 'checkout:') + digest(ip), issueAction ? 12 : 90, 3600)) {
-      return res.status(429).json({ error: 'limit' });
+    const action = body.action;
+    if (['review', 'confirm'].includes(action)) {
+      if (!await rateLimit('manage:' + digest(ip), 90, 3600)) return res.status(429).json({ error: 'limit' });
+      return await manage(req, res, body);
     }
-    if (issueAction) return await issue(res, body);
-    if (body.action === 'subscribe') return await subscribe(res, body);
-    if (['validate', 'checkout'].includes(body.action)) return await checkout(res, body);
+    if (['register', 'login'].includes(action)) {
+      if (!await rateLimit('auth:' + digest(ip), 24, 900)) return res.status(429).json({ error: 'limit' });
+      return await authenticate(req, res, body);
+    }
+    if (action === 'logout') {
+      const key = readSession(req);
+      if (key) await redis('DEL', key);
+      setSessionCookie(res, '', 0);
+      return res.status(200).json(await accountState(null));
+    }
+    if (action === 'checkout') {
+      if (!await rateLimit('checkout:' + digest(ip), 90, 3600)) return res.status(429).json({ error: 'limit' });
+      return await checkout(req, res, body);
+    }
     return res.status(400).json({ error: 'invalid' });
   } catch {
     return res.status(503).json({ error: 'unavailable' });
