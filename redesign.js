@@ -162,4 +162,29 @@ if (items.some(item => item.id === linkedProductId)) {
   showDetail(linkedProductId);
   trackViewContent(linkedProductId);
 }
+// WhatsApp carousel links: ?picks=59,35,48&pick=35 opens a list of the carousel's products
+// with the tapped one already ticked, so the client adds them to the cart in one tap.
+const picksCopy={en:{title:'Please select the item(s) you want to add to your cart',qty:'Qty',add:'Add to cart',close:'Close'},ru:{title:'Выберите товары, которые хотите добавить в корзину',qty:'Кол-во',add:'Добавить в корзину',close:'Закрыть'},uk:{title:'Виберіть товари, які хочете додати в кошик',qty:'К-сть',add:'Додати в кошик',close:'Закрити'}};
+const pickId=v=>Number(String(v).trim().replace(/^domashne-/,''));
+const pickParams=new URLSearchParams(window.location.search);
+if(pickParams.has('picks')||pickParams.has('pick')){
+  const picked=new Set((pickParams.get('pick')||'').split(',').map(pickId));
+  const listIds=[...new Set([...(pickParams.get('picks')||'').split(','),...(pickParams.get('pick')||'').split(',')].map(pickId))].filter(id=>items.some(i=>i.id===id));
+  const cleanUrl=new URL(window.location.href);cleanUrl.searchParams.delete('picks');cleanUrl.searchParams.delete('pick');history.replaceState(history.state,'',cleanUrl);
+  if(listIds.length){
+    const picks=document.createElement('dialog');picks.id='picks-dialog';picks.setAttribute('aria-labelledby','picks-title');document.body.append(picks);
+    const checked=new Set(listIds.filter(id=>picked.has(id)));
+    const renderPicks=()=>{const t=picksCopy[currentLanguage]||picksCopy.en;picks.innerHTML=`<button class="dialog-close" data-picks-close aria-label="${e(t.close)}">${icon('close')}</button><h2 id="picks-title">${e(t.title)}</h2><ul class="picks-list">${listIds.map(id=>{const i=items.find(x=>x.id===id);return `<li><label><input type="checkbox" data-pick="${id}" ${checked.has(id)?'checked':''}>${thumb(i)?`<img src="${thumb(i)}" alt="" width="64" height="64">`:'<span class="picks-nophoto"></span>'}<span class="picks-info"><span class="picks-name">${e(productName(i).replace(/^COMBO — /,''))}</span><strong>AED ${i.price}</strong><small>${e(t.qty)}: 1</small></span></label></li>`}).join('')}</ul><div class="picks-actions"><button class="primary-button" data-picks-add ${checked.size?'':'disabled'}>${icon('cart')}${e(t.add)}</button></div>`};
+    picks.addEventListener('change',event=>{const box=event.target.closest('[data-pick]');if(!box)return;const id=+box.dataset.pick;box.checked?checked.add(id):checked.delete(id);picks.querySelector('[data-picks-add]').disabled=!checked.size});
+    picks.addEventListener('click',event=>{
+      if(event.target.closest('[data-picks-close]')||event.target===picks){picks.close();return}
+      if(!event.target.closest('[data-picks-add]'))return;
+      listIds.filter(id=>checked.has(id)).forEach(id=>{changeQty(id,1);const i=items.find(x=>x.id===id);if(typeof fbq==='function')fbq('track','AddToCart',{content_name:i.name,content_ids:[metaId(id)],contents:[{id:metaId(id),quantity:1}],content_type:'product',value:i.price,currency:'AED'})});
+      picks.close();openCart();
+    });
+    $('#shop-language').addEventListener('change',()=>{if(picks.open)renderPicks()});
+    if(dialog.open)dialog.close();
+    renderPicks();picks.showModal();
+  }
+}
 });
