@@ -275,12 +275,13 @@ aboutDialog.querySelectorAll('a[href^="#"]').forEach(link=>link.addEventListener
 let saved='en';try{saved=localStorage.getItem('domashne-language')||'en'}catch{}setLanguage(translations[saved]?saved:'en');
 });
 
-</script><script src="redesign.js"></script><script src="welcome-offer.js"></script>
+</script><script src="redesign.js?v=delivery-dec7"></script><script src="welcome-offer.js"></script>
 <script>
+window.addEventListener('DOMContentLoaded',()=>{
 const deliveryNotice=document.createElement('div');
 deliveryNotice.className='delivery-notice';
 deliveryNotice.innerHTML='<div class="delivery-notice-window"><div class="delivery-notice-track"><span></span><span aria-hidden="true"></span></div></div><button type="button"></button>';
-(document.getElementById('shop-app')||document.body).prepend(deliveryNotice);
+(document.querySelector('.shop-header')||document.body).prepend(deliveryNotice);
 const deliveryField=document.getElementById('delivery');
 const deliveryCartNote=document.createElement('p');
 deliveryCartNote.className='delivery-cart-note';
@@ -295,6 +296,7 @@ deliveryField.addEventListener('focus',()=>{
   if(deliveryField.options[1]?.value!==availableDeliveryDates()[0])updateDeliveryDayOptions(currentLanguage);
 });
 updateDeliveryNotice(currentLanguage);
+});
 </script>
 <script>
 const ubeOrderUrl = new URL(window.location.href);
