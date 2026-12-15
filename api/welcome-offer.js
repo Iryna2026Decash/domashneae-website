@@ -190,8 +190,11 @@ async function manage(req, res, body) {
 module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   const ready = Boolean(enabled());
+  // Retain order management for orders submitted before the promotion ended.
+  const offerActive = false;
   try {
     if (req.method === 'GET') {
+      if (!offerActive) return res.status(200).json({ enabled: false, signedIn: false, eligible: false });
       return res.status(200).json({ enabled: ready, ...await accountState(ready ? await session(req) : null) });
     }
     if (req.method !== 'POST') return res.status(405).end();
@@ -206,6 +209,9 @@ module.exports = async function handler(req, res) {
     if (['review', 'confirm', 'record'].includes(action)) {
       if (!await rateLimit('manage:' + digest(ip), 90, 3600)) return res.status(429).json({ error: 'limit' });
       return await manage(req, res, body);
+    }
+    if (!offerActive && (action === 'activate' || action === 'checkout')) {
+      return res.status(410).json({ error: 'disabled' });
     }
     if (action === 'activate') {
       if (!await rateLimit('activate:' + digest(ip), 24, 900)) return res.status(429).json({ error: 'limit' });
