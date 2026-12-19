@@ -189,7 +189,7 @@ productTranslations.ru.push('Тушёнка');
 let currentLanguage='en';
 const originalText=new Map();
 function tr(key){return translations[currentLanguage][key]}
-const confirmedDeliveryDates=['2026-12-15','2026-12-16','2026-12-18'];
+const deliveryWeekdays = new Set([2, 3, 5]); // Tuesday, Wednesday, Friday in Dubai
 const deliveryDateLocales={en:'en-GB',uk:'uk-UA',ru:'ru-RU'};
 const deliveryCopy={
   en:{placeholder:'Select delivery date',notice:'Dubai delivery',unavailable:'New delivery dates will be announced soon',pause:'Pause delivery announcement',resume:'Resume delivery announcement'},
@@ -199,7 +199,13 @@ const deliveryCopy={
 const dubaiCalendar=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Dubai',year:'numeric',month:'2-digit',day:'2-digit'});
 const deliveryOptionFormatter=new Intl.DateTimeFormat('en-GB',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'});
 function availableDeliveryDates(today=dubaiCalendar.format(new Date())){
-  return confirmedDeliveryDates.filter(date=>date>=today);
+  const cursor = new Date(today + 'T00:00:00Z');
+  const dates = [];
+  for (let offset = 0; offset < 7; offset++) {
+    if (deliveryWeekdays.has(cursor.getUTCDay())) dates.push(cursor.toISOString().slice(0,10));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return dates;
 }
 function formatDeliveryOption(date){
   return deliveryOptionFormatter.format(new Date(date+'T00:00:00Z'));
@@ -290,9 +296,13 @@ deliveryNotice.querySelector('button').addEventListener('click',()=>{
   deliveryNotice.dataset.paused=String(deliveryNotice.dataset.paused!=='true');
   updateDeliveryNotice(currentLanguage);
 });
-deliveryField.addEventListener('focus',()=>{
+function refreshDeliveryDates(){
   if(deliveryField.options[1]?.value!==availableDeliveryDates()[0])updateDeliveryDayOptions(currentLanguage);
-});
+}
+deliveryField.addEventListener('focus',refreshDeliveryDates);
+window.addEventListener('pageshow',refreshDeliveryDates);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDeliveryDates()});
+setInterval(refreshDeliveryDates,60000);
 updateDeliveryNotice(currentLanguage);
 });
 </script>
