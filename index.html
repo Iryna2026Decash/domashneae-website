@@ -197,7 +197,6 @@ const deliveryCopy={
   ru:{placeholder:'Выберите дату доставки',notice:'Доставка по Дубаю',unavailable:'Новые даты доставки сообщим позже',pause:'Приостановить объявление о доставке',resume:'Продолжить объявление о доставке'}
 };
 const dubaiCalendar=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Dubai',year:'numeric',month:'2-digit',day:'2-digit'});
-const deliveryOptionFormatter=new Intl.DateTimeFormat('en-GB',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'});
 function availableDeliveryDates(today=dubaiCalendar.format(new Date())){
   const cursor = new Date(today + 'T00:00:00Z');
   const dates = [];
@@ -207,8 +206,9 @@ function availableDeliveryDates(today=dubaiCalendar.format(new Date())){
   }
   return dates;
 }
-function formatDeliveryOption(date){
-  return deliveryOptionFormatter.format(new Date(date+'T00:00:00Z'));
+function formatDeliveryOption(date,lang){
+  const day = new Intl.DateTimeFormat(deliveryDateLocales[lang],{weekday:'long',timeZone:'UTC'}).format(new Date(date+'T00:00:00Z'));
+  return day[0].toUpperCase()+day.slice(1);
 }
 function formatDeliveryDate(value,lang){
   return new Intl.DateTimeFormat(deliveryDateLocales[lang],{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(value+'T00:00:00Z'));
@@ -218,7 +218,7 @@ function updateDeliveryDayOptions(lang){
   const selected=field.value;
   const dates=availableDeliveryDates();
   const copy=deliveryCopy[lang];
-  field.replaceChildren(new Option(dates.length?copy.placeholder:copy.unavailable,''),...dates.map(date=>new Option(formatDeliveryOption(date),date)));
+  field.replaceChildren(new Option(dates.length?copy.placeholder:copy.unavailable,''),...dates.map(date=>new Option(formatDeliveryOption(date,lang),date)));
   if(dates.includes(selected))field.value=selected;
   updateDeliveryNotice(lang);
 }
@@ -227,7 +227,7 @@ function updateDeliveryNotice(lang){
   if(!notice)return;
   const copy=deliveryCopy[lang];
   const dates=availableDeliveryDates();
-  const text=dates.length?copy.notice+' · '+dates.map(formatDeliveryOption).join(' · '):copy.unavailable;
+  const text=dates.length?copy.notice+' · '+dates.map(date=>formatDeliveryOption(date,lang)).join(' · '):copy.unavailable;
   notice.querySelectorAll('.delivery-notice-track span').forEach(span=>span.textContent=text);
   document.getElementById('delivery-cart-note').textContent=text;
   const paused=notice.dataset.paused==='true';
