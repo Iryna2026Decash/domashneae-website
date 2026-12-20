@@ -33,8 +33,8 @@ const DomashneCatalog = (() => {
     {"id": 31, "name": "Apricot Jam", "price": 50},
     {"id": 32, "name": "Peach Jam", "price": 50},
     {"id": 33, "name": "Bone Broth + Borshcht", "price": 115},
-    {"id": 34, "name": "Bone Broth (Beef), 1 L", "price": 90, "deliveryIncluded": true},
-    {"id": 35, "name": "Chicken Broth (1 L)", "price": 85, "deliveryIncluded": true},
+    {"id": 34, "name": "Bone Broth (Beef), 1 L", "price": 65},
+    {"id": 35, "name": "Chicken Broth (1 L)", "price": 60},
     {"id": 36, "name": "Beef Tallow, 340 g", "price": 60},
     {"id": 37, "name": "Kholodets, 540 g", "price": 85},
     {"id": 38, "name": "Homemade Jam Crumble Cake", "price": 140},
@@ -56,7 +56,7 @@ const DomashneCatalog = (() => {
     {id:59,name:'Chicken Combo Deal — 3 Chicken Broths (1 L each)',price:180,deliveryIncluded:true},
   ];
   const byId = new Map(items.map(item => [String(item.id), item]));
-  const includedBrothIds = new Set([34, 35]);
+  const includedBrothIds = new Set(items.filter(i => [34, 35].includes(i.id) && i.deliveryIncluded).map(i => i.id));
 
   function getTotals(cart) {
     let count = 0;
